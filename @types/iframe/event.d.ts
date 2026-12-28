@@ -172,6 +172,8 @@ type IframeEventType = (typeof iframe_events)[keyof typeof iframe_events];
 declare const iframe_events: {
   MESSAGE_IFRAME_RENDER_STARTED: 'message_iframe_render_started';
   MESSAGE_IFRAME_RENDER_ENDED: 'message_iframe_render_ended';
+  /** `generate` 函数发出请求时触发 */
+  GENERATION_REQUESTED: 'js_generation_requested';
   /** `generate` 函数开始生成 */
   GENERATION_STARTED: 'js_generation_started';
   /** 启用流式传输的 `generate` 函数传输当前完整文本: "这是", "这是一条", "这是一条流式传输" */
@@ -278,6 +280,11 @@ declare const tavern_events: {
 interface ListenerType {
   [iframe_events.MESSAGE_IFRAME_RENDER_STARTED]: (iframe_name: string) => void;
   [iframe_events.MESSAGE_IFRAME_RENDER_ENDED]: (iframe_name: string) => void;
+  [iframe_events.GENERATION_REQUESTED]: (
+    ...args:
+      | [generation_id: string, type: 'generate', generate_config: GenerateConfig]
+      | [generation_id: string, type: 'generateRaw', generate_config: GenerateRawConfig]
+  ) => void;
   [iframe_events.GENERATION_STARTED]: (generation_id: string) => void;
   [iframe_events.STREAM_TOKEN_RECEIVED_FULLY]: (full_text: string, generation_id: string) => void;
   [iframe_events.STREAM_TOKEN_RECEIVED_INCREMENTALLY]: (incremental_text: string, generation_id: string) => void;
@@ -287,7 +294,23 @@ interface ListenerType {
   [tavern_events.EXTRAS_CONNECTED]: (modules: any) => void;
   [tavern_events.MESSAGE_SWIPED]: (message_id: number) => void;
   [tavern_events.MESSAGE_SENT]: (message_id: number) => void;
-  [tavern_events.MESSAGE_RECEIVED]: (message_id: number) => void;
+  [tavern_events.MESSAGE_RECEIVED]: (
+    message_id: number,
+    type: TypeFest.LiteralUnion<
+      | 'normal'
+      | 'quiet'
+      | 'regenerate'
+      | 'impersonate'
+      | 'continue'
+      | 'swipe'
+      | 'append'
+      | 'appendFinal'
+      | 'first_message'
+      | 'command'
+      | 'extension',
+      string
+    >,
+  ) => void;
   [tavern_events.MESSAGE_EDITED]: (message_id: number) => void;
   [tavern_events.MESSAGE_DELETED]: (message_id: number) => void;
   [tavern_events.MESSAGE_UPDATED]: (message_id: number) => void;
@@ -356,7 +379,8 @@ interface ListenerType {
     presetName: string;
     settingsToUpdate: object;
     settings: object;
-    savePreset: Function;
+    savePreset: (name: string, settings: Record<string, any>, trigger_ui?: boolean) => Promise<void>;
+    presetNameBefore: string;
   }) => void;
   [tavern_events.OAI_PRESET_CHANGED_AFTER]: () => void;
   [tavern_events.OAI_PRESET_EXPORT_READY]: (preset: object) => void;
