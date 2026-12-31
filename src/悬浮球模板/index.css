@@ -1,8 +1,9 @@
+/* 悬浮球 */
 .stbf-ball {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 9999;
+  top: 12px;
+  right: 12px;
+  z-index: 2000000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -13,7 +14,7 @@
   color: #fff;
   font-size: 20px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
-  cursor: pointer;
+  cursor: grab;
   user-select: none;
   touch-action: none;
   transition:
@@ -30,7 +31,11 @@
   transform: scale(0.96);
 }
 
-.stbf-ball[data-dragging='true'] {
+/* 拖动中去掉 :active 缩放, 指针变 grabbing */
+.stbf-ball[data-dragging='true'],
+.stbf-ball[data-dragging='true']:hover,
+.stbf-ball[data-dragging='true']:active {
+  transform: none;
   cursor: grabbing;
   transition: none;
 }
