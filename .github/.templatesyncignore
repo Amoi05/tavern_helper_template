@@ -2,3 +2,17 @@
 @types
 dist
 README.md
+
+# 规则与项目说明统一使用 CodeBuddy 结构, 不从模板同步
+.codebuddy
+CODEBUDDY.md
+CODEBUDDY.local.md
+.clinerules
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.mcp.json
+.augment
+.cursor
+.kilocode
+.roo
