@@ -16,6 +16,24 @@ const MOVE_INTERVAL = 16;
 const MOVE_MIN_DELTA = 1;
 const FALLBACK_CLAMP_SIZE = 56; // 仅在元素未渲染时用来估算球尺寸
 
+/** 这些事件发生在悬浮球上时不向酒馆页面冒泡, 避免触发酒馆/扩展的"点击外部关闭"等底层逻辑 */
+const ISOLATED_EVENTS = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'mousedown',
+  'mousemove',
+  'mouseup',
+  'touchstart',
+  'touchmove',
+  'touchend',
+  'touchcancel',
+  'click',
+  'dblclick',
+  'contextmenu',
+] as const;
+
 /** 酒馆主文档/窗口: 脚本运行在 iframe 中, 界面要挂在酒馆主页面而非 iframe 自己的 document */
 const hostWin: Window = window.parent ?? window;
 const hostDoc: Document = hostWin.document;
@@ -180,10 +198,6 @@ function initFloatingBall() {
     } catch {
       // 指针已失效时忽略
     }
-    hostWin.removeEventListener('pointermove', on_pointer_move);
-    hostWin.removeEventListener('pointerup', on_pointer_up);
-    hostWin.removeEventListener('pointercancel', on_pointer_up);
-    $ball[0].removeEventListener('lostpointercapture', on_pointer_up);
 
     // 松手前把最后一次未处理的指针位移补一 tick, 保证落点准确
     if (pending_x !== last_x || pending_y !== last_y) {
@@ -192,11 +206,7 @@ function initFloatingBall() {
 
     if (drag_moved) {
       // 用最后一次应用的 left/top 反推 {x, y} (距右边/距上边), 夹在视口内后落盘
-      pos = clampFab(
-        hostWin.innerWidth - cur_left - $ball[0].offsetWidth,
-        cur_top,
-        $ball[0],
-      );
+      pos = clampFab(hostWin.innerWidth - cur_left - $ball[0].offsetWidth, cur_top, $ball[0]);
       placeAt($ball[0], pos.x, pos.y);
       if (save_timer !== null) {
         hostWin.clearTimeout(save_timer);
@@ -207,10 +217,12 @@ function initFloatingBall() {
       // 没移动过 (单击): 把锚定恢复回 right/top, 不存盘 (避免小数误差累积成漂移)
       placeAt($ball[0], pos.x, pos.y);
     }
+    pointerId = -1;
   };
 
   const on_pointer_down = (event: PointerEvent) => {
-    if (event.button !== 0) {
+    // 已有拖拽进行中时忽略其它指针 (如多指触控的第二根手指)
+    if (dragging || event.button !== 0) {
       return;
     }
     // 立即捕获指针 (等位移超阈值再捕获 = 拖快脱手)
@@ -244,11 +256,6 @@ function initFloatingBall() {
     if (tick_timer === null) {
       tick_timer = hostWin.setInterval(tick_drag, MOVE_INTERVAL);
     }
-
-    hostWin.addEventListener('pointermove', on_pointer_move);
-    hostWin.addEventListener('pointerup', on_pointer_up);
-    hostWin.addEventListener('pointercancel', on_pointer_up);
-    $ball[0].addEventListener('lostpointercapture', on_pointer_up);
   };
 
   const on_pointer_move = (event: PointerEvent) => {
@@ -266,11 +273,66 @@ function initFloatingBall() {
     pending_y = event.clientY;
   };
 
-  const on_pointer_up = () => {
+  const on_pointer_up = (event: PointerEvent) => {
+    // 只处理发起拖拽的那根指针
+    if (event.pointerId !== pointerId) {
+      return;
+    }
     finish_drag();
   };
 
-  $ball[0].addEventListener('pointerdown', on_pointer_down);
+  /** 事件目标是否在悬浮球上 (跨 iframe 判断, 不用 instanceof 避免 realm 不一致) */
+  const is_from_ball = (event: Event): boolean => {
+    const target = event.target as Node | null;
+    if (!target || typeof target.nodeType !== 'number') {
+      return false;
+    }
+    return target === $ball[0] || $ball[0].contains(target);
+  };
+
+  /**
+   * 在酒馆主窗口的捕获阶段拦截悬浮球相关事件, 阻止它们继续传播到 document/html/body,
+   * 避免触发酒馆或扩展里"点击外部关闭"之类的底层逻辑 (例如扩展抽屉自动收起).
+   * 由于事件在到达悬浮球自身前就被拦截, 拖拽逻辑也统一在这里分发.
+   */
+  const on_host_event = (event: Event) => {
+    const pointer_event = event as PointerEvent;
+    // 拖拽中的指针事件即使因指针捕获失败而落在别的元素上, 也应由悬浮球接管
+    const is_own_drag_event =
+      dragging &&
+      pointer_event.pointerId === pointerId &&
+      (event.type === 'pointermove' || event.type === 'pointerup' || event.type === 'pointercancel');
+
+    if (!is_from_ball(event) && !is_own_drag_event) {
+      return;
+    }
+
+    event.stopPropagation();
+
+    switch (event.type) {
+      case 'pointerdown':
+        on_pointer_down(pointer_event);
+        break;
+      case 'pointermove':
+        on_pointer_move(pointer_event);
+        break;
+      case 'pointerup':
+      case 'pointercancel':
+        on_pointer_up(pointer_event);
+        break;
+      case 'contextmenu':
+        // 手机长按不弹出系统菜单, 电脑右键不弹出浏览器菜单
+        event.preventDefault();
+        break;
+      default:
+        break;
+    }
+  };
+
+  for (const type of ISOLATED_EVENTS) {
+    hostWin.addEventListener(type, on_host_event, true);
+  }
+  $ball[0].addEventListener('lostpointercapture', on_pointer_up);
 
   // ====== 落盘节流: 松手立即写 + 200ms setTimeout 兜底 + 页面隐藏/卸载补写 ======
   const on_before_unload = () => flush_pos_save();
@@ -298,10 +360,9 @@ function initFloatingBall() {
 
   // ====== 卸载清理 ======
   $(window).on('pagehide', () => {
-    $ball[0].removeEventListener('pointerdown', on_pointer_down);
-    hostWin.removeEventListener('pointermove', on_pointer_move);
-    hostWin.removeEventListener('pointerup', on_pointer_up);
-    hostWin.removeEventListener('pointercancel', on_pointer_up);
+    for (const type of ISOLATED_EVENTS) {
+      hostWin.removeEventListener(type, on_host_event, true);
+    }
     $ball[0].removeEventListener('lostpointercapture', on_pointer_up);
     hostWin.removeEventListener('resize', on_resize);
     hostWin.removeEventListener('beforeunload', on_before_unload);
